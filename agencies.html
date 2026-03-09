@@ -316,14 +316,18 @@ function buildTree(nodeId, seen = new Set()) {
   const builtChildren = rawChildren
     .map(childId => buildTree(childId, nextSeen))
     .filter(Boolean);
+const out = {
+  id: agency.id,
+  name: agency.name || "",
+  short_name: agency.short_name || "",
+  url: agency.url || "",
 
-  const out = {
-    id: agency.id,
-    name: agency.name || "",
-    short_name: agency.short_name || "",
-    url: agency.url || "",
-    description: agency.description || ""
-  };
+  // NEW FIELDS
+  agency_url: agency.agency_url || "",
+  medium_url: agency.logo ? agency.logo.medium_url : "",
+
+  description: agency.description || ""
+};
 
   if (builtChildren.length) {
     out.children = builtChildren;
@@ -350,6 +354,8 @@ const independentNode = {
       id: d.id,
       name: d.name || "",
       short_name: d.short_name || "",
+      agency_url: d.agency_url || "",
+      medium_url: d.logo ? d.logo.medium_url : "",
       url: d.url || "",
       description: d.description || "",
       value: 1
@@ -485,27 +491,31 @@ const treeData = {
 
     const html = `
       <div style="font-weight:700; font-size:14px; line-height:1.25;">${d.data.name}</div>
-
-      <div class="label">Depth</div>
-      <div>${d.depth}</div>
-
+      <div class="label"></div>
+      <div>${
+        d.data.medium_url
+          ? `<img src="${d.data.medium_url}" style="max-width:140px">`
+          : "—"
+      }</div>
       <div class="label">Path</div>
       <div>${ancestorPath(d)}</div>
-
-      <div class="label">Children</div>
-      <div>${d.children ? d.children.length : 0}</div>
-
-      <div class="label">ID</div>
-      <div>${d.data.id ?? ""}</div>
 
       <div class="label">Short name</div>
       <div>${d.data.short_name || "—"}</div>
 
-      <div class="label">URL</div>
-      <div>${d.data.url ? `<a href="${d.data.url}" target="_blank" rel="noopener noreferrer">${d.data.url}</a>` : "—"}</div>
+      <div class="label">Agency Website</div>
+<div>${
+  d.data.agency_url
+    ? `<a href="${d.data.agency_url}" target="_blank">${d.data.agency_url}</a>`
+    : "—"
+}</div>
 
       <div class="label">Description</div>
       <div class="desc">${desc || "—"}</div>
+
+      <div class="label">Source</div>
+<div>${d.data.url ? `<a href="${d.data.url}" target="_blank" rel="noopener noreferrer">${d.data.url}</a>` : "—"}</div>
+
     `;
 
     document.getElementById("details").innerHTML = html;
