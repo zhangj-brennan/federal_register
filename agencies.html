@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Federal Agencies Sunburst</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #111111;
+    --muted: #666666;
+    --line: #d9d9d9;
+    --panel: #f7f7f7;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: rgba(255,255,255,0.95);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .title {
+    font-weight: 700;
+    font-size: 14px;
+    line-height: 1.2;
+  }
+
+  .meta {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+
+  .controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  input[type="search"] {
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    min-width: 260px;
+    font-size: 12px;
+  }
+
+  button {
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    cursor: pointer;
+    font-size: 12px;
+  }
+
+  #wrap {
+    display: grid;
+    grid-template-columns: minmax(600px, 1fr) 360px;
+    gap: 0;
+    min-height: calc(100vh - 69px);
+  }
+
+  #chart {
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    padding: 12px;
+    height:600px;
+  }
+
+  #side {
+    border-left: 1px solid var(--line);
+    padding: 16px;
+    background: #fff;
+  }
+
+  #details {
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  #details .label {
+    font-size: 12px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    margin-top: 10px;
+  }
+
+  #details a {
+    color: inherit;
+    word-break: break-word;
+  }
+
+  #details .desc {
+    white-space: pre-wrap;
+  }
+
+  svg {
+    overflow: visible;
+  }
+
+  .center-label {
+    text-anchor: middle;
+    dominant-baseline: middle;
+    pointer-events: none;
+  }
+
+  .center-name {
+    font-weight: 700;
+    font-size: 12px;
+  }
+
+  .center-sub {
+    fill: #666;
+    font-size: 12px;
+  }
+
+  .arc {
+    stroke: #fff;
+    stroke-width: .5px;
+  }
+
+  .arc.dimmed {
+    opacity: 0.18;
+  }
+
+  .arc.highlight {
+    stroke: #000;
+    stroke-width: 2px;
+  }
+
+  @media (max-width: 980px) {
+    #wrap {
+      grid-template-columns: 1fr;
+    }
+    #side {
+      border-left: none;
+      border-top: 1px solid var(--line);
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <div class="title">Federal Agencies Sunburst</div>
+      <div class="meta">
+        Rollover segments to inspect agencies. Search highlights the first match and its ancestry.
+      </div>
+    </div>
+    <div class="controls">
+      <input id="search" type="search" placeholder="Search agency name…" />
+      <button id="resetBtn">Reset highlight</button>
+    </div>
+  </div>
+
+  <div id="wrap">
+    <div id="chart"></div>
+    <div id="side">
+      <div id="details">
+        <div style="font-weight:700; font-size:12px; margin-bottom:6px;">Details</div>
+        <!-- <div>Hover over a segment to inspect an agency.</div> -->
+      </div>
+    </div>
+  </div>
+
+<script>
+(async function () {
+// =========================================================
+// LOAD RAW AGENCY DATA
+// =========================================================
+const rawAgencies = await d3.json("response_1772743724896.json");
+
+// =========================================================
+// SPLIT INTO:
+// 1. agencies used in the normal hierarchy
+// 2. fully isolated agencies (no parent + no child)
+// =========================================================
+const hierarchicalAgencies = rawAgencies.filter(d =>
+  d.parent_id !== null || (d.child_ids && d.child_ids.length > 0)
+);
+
+const isolatedAgencies = rawAgencies.filter(d =>
+  d.parent_id === null && (!d.child_ids || d.child_ids.length === 0)
+);
+
+// Optional reusable object
+const singleLayerEntities = Object.fromEntries(
+  isolatedAgencies.map(d => [
+    d.id,
+    {
+      id: d.id,
+      name: d.name || "",
+      short_name: d.short_name || "",
+      slug: d.slug || "",
+      url: d.url || "",
+      agency_url: d.agency_url || "",
+      description: d.description || "",
+      parent_id: d.parent_id,
+      child_ids: d.child_ids || []
+    }
+  ])
+);
+
+window.singleLayerEntities = singleLayerEntities;
+
+// =========================================================
+// INDEX HIERARCHICAL AGENCIES
+// =========================================================
+const nodes = new Map(hierarchicalAgencies.map(d => [d.id, d]));
+
+const edges = new Set();
+
+for (const agency of hierarchicalAgencies) {
+  const cid = agency.id;
+
+  if (agency.parent_id !== null && nodes.has(agency.parent_id)) {
+    edges.add(`${agency.parent_id}|${cid}`);
+  }
+
+  if (agency.child_ids && agency.child_ids.length) {
+    for (const childId of agency.child_ids) {
+      if (nodes.has(childId)) {
+        edges.add(`${cid}|${childId}`);
+      }
+    }
+  }
+}
+
+// =========================================================
+// ADJACENCY
+// =========================================================
+const childrenByParent = new Map();
+const parentsByChild = new Map();
+
+for (const edge of edges) {
+  const [parentIdStr, childIdStr] = edge.split("|");
+  const parentId = +parentIdStr;
+  const childId = +childIdStr;
+
+  if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+  childrenByParent.get(parentId).push(childId);
+
+  if (!parentsByChild.has(childId)) parentsByChild.set(childId, []);
+  parentsByChild.set(childId, [...parentsByChild.get(childId), parentId]);
+}
+
+// =========================================================
+// CANONICAL PARENT
+// =========================================================
+const canonicalParent = new Map();
+
+for (const agency of hierarchicalAgencies) {
+  const id = agency.id;
+
+  if (agency.parent_id !== null && nodes.has(agency.parent_id)) {
+    canonicalParent.set(id, agency.parent_id);
+  } else {
+    const parents = (parentsByChild.get(id) || []).slice().sort((a, b) => a - b);
+    canonicalParent.set(id, parents.length ? parents[0] : null);
+  }
+}
+
+const roots = hierarchicalAgencies
+  .map(d => d.id)
+  .filter(id => canonicalParent.get(id) === null || !nodes.has(canonicalParent.get(id)));
+
+// =========================================================
+// BUILD TREE
+// =========================================================
+function buildTree(nodeId, seen = new Set()) {
+  const agency = nodes.get(nodeId);
+  if (!agency) return null;
+
+  if (seen.has(nodeId)) {
+    return {
+      id: agency.id,
+      name: agency.name || "",
+      short_name: agency.short_name || "",
+      url: agency.url || "",
+      description: agency.description || "",
+      value: 1
+    };
+  }
+
+  const nextSeen = new Set(seen);
+  nextSeen.add(nodeId);
+
+  const rawChildren = (childrenByParent.get(nodeId) || [])
+    .filter(childId => canonicalParent.get(childId) === nodeId)
+    .sort((a, b) => {
+      const aName = (nodes.get(a)?.name || "").toLowerCase();
+      const bName = (nodes.get(b)?.name || "").toLowerCase();
+      return d3.ascending(aName, bName);
+    });
+
+  const builtChildren = rawChildren
+    .map(childId => buildTree(childId, nextSeen))
+    .filter(Boolean);
+
+  const out = {
+    id: agency.id,
+    name: agency.name || "",
+    short_name: agency.short_name || "",
+    url: agency.url || "",
+    description: agency.description || ""
+  };
+
+  if (builtChildren.length) {
+    out.children = builtChildren;
+  } else {
+    out.value = 1;
+  }
+
+  return out;
+}
+
+// =========================================================
+// SYNTHETIC "INDEPENDENT" BUCKET FOR ISOLATED AGENCIES
+// =========================================================
+const independentNode = {
+  id: "independent",
+  name: "Independent",
+  short_name: "",
+  url: "",
+  description: "Agencies with no parent and no listed children.",
+  children: isolatedAgencies
+    .slice()
+    .sort((a, b) => d3.ascending((a.name || "").toLowerCase(), (b.name || "").toLowerCase()))
+    .map(d => ({
+      id: d.id,
+      name: d.name || "",
+      short_name: d.short_name || "",
+      url: d.url || "",
+      description: d.description || "",
+      value: 1
+    }))
+};
+
+// =========================================================
+// FINAL TREE DATA
+// =========================================================
+const treeChildren = roots
+  .map(id => buildTree(id))
+  .filter(Boolean)
+  .sort((a, b) => d3.ascending(a.name.toLowerCase(), b.name.toLowerCase()));
+
+// Only add Independent if there are isolated agencies
+if (independentNode.children.length) {
+  treeChildren.push(independentNode);
+}
+
+const treeData = {
+  id: "root",
+  name: "Federal Government",
+  short_name: "",
+  url: "",
+  description: "Synthetic root for the agency hierarchy.",
+  children: treeChildren
+};
+
+
+  // =========================================================
+  // CHART SIZING
+  // =========================================================
+  const radius = 80;
+  const width = radius * 2 + 40;
+
+  const color = d3.scaleOrdinal(d3.quantize(d3.interpolateRainbow, 64));
+
+  const partition = data => {
+    const root = d3.hierarchy(data)
+      .sum(d => d.value || 0.5)
+      .sort((a, b) => b.value - a.value || d3.ascending(a.data.name, b.data.name));
+    return d3.partition().size([2 * Math.PI, root.height + 1])(root);
+  };
+
+  const root = partition(treeData);
+
+  const arc = d3.arc()
+    .startAngle(d => d.x0)
+    .endAngle(d => d.x1)
+    .padAngle(d => Math.min((d.x1 - d.x0) / 2, 0.004))
+    .padRadius(radius * 1.2)
+    .innerRadius(d => d.y0 * radius)
+    .outerRadius(d => Math.max(d.y0 * radius, d.y1 * radius - 1));
+
+  const svg = d3.select("#chart")
+    .append("svg")
+    .attr("width", width)
+    .attr("height", width)
+    .attr("viewBox", [-width / 2, -width / 2, width, width]);
+
+  const g = svg.append("g");
+
+  const path = g.append("g")
+    .selectAll("path")
+    .data(root.descendants().slice(1))
+    .join("path")
+      .attr("class", "arc")
+      .attr("fill", d => {
+        let p = d;
+        while (p.depth > 1) p = p.parent;
+        return "#aaa";
+        return color(p.data.name);
+      })
+      .attr("fill-opacity", d => arcVisible(d) ? (d.children ? 0.85 : 0.65) : 0)
+      .attr("pointer-events", d => arcVisible(d) ? "auto" : "none")
+      .attr("d", d => arc(d))
+      .on("mouseover", function(event, d) {
+  markAncestry(d);
+  updateDetails(d);
+})
+.on("mouseleave", function() {
+  clearHighlight();
+
+  centerName.text("Federal Government");
+  centerSub.text("hover segments to inspect");
+
+  document.getElementById("details").innerHTML = `
+    <div style="font-weight:700; font-size:16px; margin-bottom:6px;">Details</div>
+    <div>Hover over a segment to inspect an agency.</div>
+  `;
+});
+
+  path.append("title")
+    .text(d => `${ancestorPath(d)}\nDepth: ${d.depth}\nChildren: ${d.children ? d.children.length : 0}`);
+
+  const label = g.append("g")
+    .attr("pointer-events", "none")
+    .attr("text-anchor", "middle")
+    .style("user-select", "none")
+    .selectAll("text")
+    .data(root.descendants().slice(1))
+    .join("text").attr("font-size","10px")
+      .attr("dy", "0.35em")
+      .attr("fill-opacity", d => +labelVisible(d))
+      .attr("transform", d => labelTransform(d))
+      .text(d => shortLabel(d));
+
+  const center = g.append("g");
+  const centerName = center.append("text")
+    .attr("class", "center-label center-name")
+    .attr("y", -8)
+    .text("Federal Government");
+
+  // const centerSub = center.append("text")
+  //   .attr("class", "center-label center-sub")
+  //   .attr("y", 12)
+    // .text("hover segments to inspect");
+
+  // =========================================================
+  // HELPERS
+  // =========================================================
+  function shortLabel(d) {
+    const s = d.data.short_name && d.data.short_name.trim();
+    return s || d.data.name;
+  }
+
+  function ancestorPath(d) {
+    return d.ancestors().reverse().map(x => x.data.name).join(" → ");
+  }
+
+  function updateDetails(d) {
+    const desc = (d.data.description || "").trim();
+
+    const html = `
+      <div style="font-weight:700; font-size:14px; line-height:1.25;">${d.data.name}</div>
+
+      <div class="label">Depth</div>
+      <div>${d.depth}</div>
+
+      <div class="label">Path</div>
+      <div>${ancestorPath(d)}</div>
+
+      <div class="label">Children</div>
+      <div>${d.children ? d.children.length : 0}</div>
+
+      <div class="label">ID</div>
+      <div>${d.data.id ?? ""}</div>
+
+      <div class="label">Short name</div>
+      <div>${d.data.short_name || "—"}</div>
+
+      <div class="label">URL</div>
+      <div>${d.data.url ? `<a href="${d.data.url}" target="_blank" rel="noopener noreferrer">${d.data.url}</a>` : "—"}</div>
+
+      <div class="label">Description</div>
+      <div class="desc">${desc || "—"}</div>
+    `;
+
+    document.getElementById("details").innerHTML = html;
+   // centerName.text(d.data.short_name || d.data.name);
+    // centerSub.text(`${d.descendants().length - 1} descendants`);
+  }
+
+  function arcVisible(d) {
+    return d.y1 <= 4 && d.y0 >= 1 && d.x1 > d.x0;
+  }
+
+  function labelVisible(d) {
+    return d.y1 <= 4 && d.y0 >= 1 && ((d.y1 - d.y0) * (d.x1 - d.x0)) > 0.08;
+  }
+
+  function labelTransform(d) {
+    const x = (d.x0 + d.x1) / 2 * 180 / Math.PI;
+    const y = (d.y0 + d.y1) / 2 * radius;
+    return `rotate(${x - 90}) translate(${y},0) rotate(${x < 180 ? 0 : 180})`;
+  }
+
+  function clearHighlight() {
+    path.classed("highlight", false).classed("dimmed", false);
+  }
+
+  function markAncestry(node) {
+    const ids = new Set(node.ancestors().map(d => d.data.id));
+    path
+      .classed("highlight", d => ids.has(d.data.id))
+      .classed("dimmed", d => !ids.has(d.data.id));
+  }
+
+  const allNodes = root.descendants();
+
+  document.getElementById("search").addEventListener("input", function () {
+    const q = this.value.trim().toLowerCase();
+    clearHighlight();
+
+    if (!q) {
+      centerName.text("Federal Government");
+      // centerSub.text("hover segments to inspect");
+      return;
+    }
+
+    const match = allNodes.find(d =>
+      (d.data.name || "").toLowerCase().includes(q) ||
+      (d.data.short_name || "").toLowerCase().includes(q)
+    );
+
+    if (match) {
+      markAncestry(match);
+      updateDetails(match);
+    }
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    document.getElementById("search").value = "";
+    clearHighlight();
+
+    document.getElementById("details").innerHTML = `
+      <div style="font-weight:700; font-size:12px; margin-bottom:6px;">Details</div>
+    `;
+
+    centerName.text("Federal Government");
+    // centerSub.text("hover segments to inspect");
+  });
+
+  updateDetails(root);
+
+  // =========================================================
+  // OPTIONAL DEBUG OUTPUT
+  // =========================================================
+  console.log("Included agencies:", includedAgencies.length);
+  console.log("Filtered single-layer entities:", filteredOutEntities.length);
+  console.log("singleLayerEntities object:", singleLayerEntities);
+
+})();
+</script>
+</body>
+</html>

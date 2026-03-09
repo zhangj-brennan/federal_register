@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Federal Agencies Tree</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+  :root { --bg:#fff; --fg:#111; --muted:#666; --line:#ccc; --chip:#f2f2f2; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif; color:var(--fg); background:var(--bg); }
+  header {
+    position:sticky; top:0; z-index:10;
+    background:rgba(255,255,255,0.92); backdrop-filter: blur(6px);
+    border-bottom:1px solid var(--line);
+    padding:10px 14px;
+    display:grid; grid-template-columns:1fr auto; gap:10px; align-items:center;
+  }
+  header .meta { font-size:12px; color:var(--muted); line-height:1.3; }
+  header .controls { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; align-items:center; }
+  input[type="search"] { padding:8px 10px; border-radius:10px; border:1px solid var(--line); min-width:260px; font-size:14px; }
+  button { padding:8px 10px; border-radius:10px; border:1px solid var(--line); background:var(--chip); cursor:pointer; font-size:14px; }
+  button:hover { filter:brightness(0.98); }
+  #chart { width:100vw; height:calc(100vh - 64px); overflow:auto; }
+  svg { display:block; }
+  .link { fill:none; stroke:var(--line); stroke-width:1.2px; }
+  .node circle { stroke:var(--fg); stroke-width:1px; fill:#fff; }
+  .node text { font-size:12px; dominant-baseline:middle; }
+  .node .label { cursor:pointer; user-select:none; }
+  .highlight text { font-weight:700; }
+  .highlight circle { stroke-width:2px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div style="font-weight:700;">Federal agencies tree (interactive)</div>
+    <div class="meta">
+      Nodes: 470 &nbsp;•&nbsp; Links: 223 &nbsp;•&nbsp; Roots: 247<br/>
+      Tips: click a label to collapse/expand; search to jump + highlight.
+    </div>
+  </div>
+  <div class="controls">
+    <input id="search" type="search" placeholder="Search agency name…" />
+    <button id="expandAll">Expand all</button>
+    <button id="collapseAll">Collapse all</button>
+    <button id="reset">Reset view</button>
+  </div>
+</header>
+
+<div id="chart"></div>
+
+<script>
+const dataUrl = "federal_agencies_tree.json"; // keep next to this html
+const chartEl = document.getElementById("chart");
+const searchEl = document.getElementById("search");
+
+const margin = {top: 20, right: 30, bottom: 20, left: 30};
+const dx = 16;
+const dy = 240;
+
+let root, svg, gLink, gNode, treeLayout, diagonal;
+
+function collapse(d) {
+  if (d.children) {
+    d._children = d.children;
+    d._children.forEach(collapse);
+    d.children = null;
+  }
+}
+function expand(d) {
+  if (d._children) { d.children = d._children; d._children = null; }
+  if (d.children) d.children.forEach(expand);
+}
+
+function update(source) {
+  const duration = 250;
+  const nodes = root.descendants();
+  const links = root.links();
+
+  treeLayout(root);
+
+  let left = root, right = root;
+  root.eachBefore(node => { if (node.x < left.x) left = node; if (node.x > right.x) right = node; });
+
+  const height = right.x - left.x + margin.top + margin.bottom;
+  const width = Math.max(1200, root.height * dy + margin.left + margin.right);
+
+  svg.attr("width", width).attr("height", height);
+
+  const transition = svg.transition()
+    .duration(duration)
+    .attr("viewBox", [-margin.left, left.x - margin.top, width, height]);
+
+  const link = gLink.selectAll("path").data(links, d => d.target.data.id);
+
+  link.join(
+    enter => enter.append("path")
+      .attr("class", "link")
+      .attr("d", d => {
+        const o = {x: source.x0, y: source.y0};
+        return diagonal({source: o, target: o});
+      }),
+    update => update,
+    exit => exit.transition(transition).remove()
+      .attr("d", d => {
+        const o = {x: source.x, y: source.y};
+        return diagonal({source: o, target: o});
+      })
+  ).transition(transition).attr("d", diagonal);
+
+  const node = gNode.selectAll("g").data(nodes, d => d.data.id);
+
+  const nodeEnter = node.enter().append("g")
+    .attr("class", "node")
+    .attr("transform", d => `translate(${source.y0},${source.x0})`)
+    .on("click", (event, d) => {
+      if (d.children) { d._children = d.children; d.children = null; }
+      else { d.children = d._children; d._children = null; }
+      update(d);
+    });
+
+  nodeEnter.append("circle").attr("r", 4);
+
+  nodeEnter.append("text")
+    .attr("class", "label")
+    .attr("x", d => (d.children || d._children) ? -10 : 10)
+    .attr("text-anchor", d => (d.children || d._children) ? "end" : "start")
+    .text(d => d.data.name || d.data.id);
+
+  nodeEnter.append("title")
+    .text(d => d.data.url ? `${d.data.name}\n${d.data.url}` : d.data.name);
+
+  const nodeMerge = nodeEnter.merge(node);
+
+  nodeMerge.transition(transition)
+    .attr("transform", d => `translate(${d.y},${d.x})`);
+
+  node.exit().transition(transition).remove()
+    .attr("transform", d => `translate(${source.y},${source.x})`);
+
+  root.eachBefore(d => { d.x0 = d.x; d.y0 = d.y; });
+}
+
+function clearHighlight() { gNode.selectAll("g").classed("highlight", false); }
+
+function highlightAndReveal(match) {
+  let n = match;
+  while (n.parent) {
+    if (n.parent._children) { n.parent.children = n.parent._children; n.parent._children = null; }
+    n = n.parent;
+  }
+  update(match);
+  requestAnimationFrame(() => {
+    clearHighlight();
+    gNode.selectAll("g").filter(d => d.data.id === match.data.id).classed("highlight", true);
+    chartEl.scrollTo({ left: Math.max(0, match.y - 200), top: Math.max(0, match.x - 200), behavior: "smooth" });
+  });
+}
+
+async function init() {
+  const data = await d3.json(dataUrl);
+  root = d3.hierarchy(data);
+  root.x0 = 0; root.y0 = 0;
+
+  treeLayout = d3.tree().nodeSize([dx, dy]);
+  diagonal = d3.linkHorizontal().x(d => d.y).y(d => d.x);
+
+  svg = d3.select("#chart").append("svg").attr("viewBox", [0, 0, 1200, 800]);
+  gLink = svg.append("g");
+  gNode = svg.append("g");
+
+  if (root.children) root.children.forEach(collapse);
+  update(root);
+
+  document.getElementById("expandAll").addEventListener("click", () => { expand(root); update(root); });
+  document.getElementById("collapseAll").addEventListener("click", () => { if (root.children) root.children.forEach(collapse); update(root); });
+  document.getElementById("reset").addEventListener("click", () => {
+    chartEl.scrollTo({left:0, top:0, behavior:"smooth"});
+    clearHighlight();
+    searchEl.value = "";
+  });
+
+  let last = "";
+  searchEl.addEventListener("input", () => {
+    const q = searchEl.value.trim().toLowerCase();
+    if (!q || q === last) { if (!q) clearHighlight(); last = q; return; }
+    last = q;
+    let found = null;
+    root.each(node => {
+      if (found) return;
+      const nm = (node.data.name || "").toLowerCase();
+      if (nm.includes(q)) found = node;
+    });
+    if (found) highlightAndReveal(found);
+  });
+}
+
+init();
+</script>
+</body>
+</html>

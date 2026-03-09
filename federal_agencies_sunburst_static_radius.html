@@ -1,0 +1,58 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Federal Agencies Sunburst (Static Radius)</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;}
+#chart{display:grid;place-items:center;height:100vh;}
+.arc{stroke:#fff;stroke-width:1px;}
+</style>
+</head>
+<body>
+<div id="chart"></div>
+
+<script>
+const width = 900;
+const height = 900;
+
+/* STATIC radius */
+const radius = 100;
+
+d3.json("federal_agencies_sunburst.json").then(data => {
+
+  const partition = data => {
+    const root = d3.hierarchy(data)
+      .sum(d => d.value || 0.5)
+      .sort((a,b)=>b.value-a.value);
+    return d3.partition().size([2*Math.PI, root.height+1])(root);
+  };
+
+  const root = partition(data);
+
+  const arc = d3.arc()
+    .startAngle(d=>d.x0)
+    .endAngle(d=>d.x1)
+    .innerRadius(d=>d.y0*radius)
+    .outerRadius(d=>d.y1*radius);
+
+  const svg = d3.select("#chart")
+    .append("svg")
+    .attr("viewBox",[-width/2,-height/2,width,height]);
+
+  const g = svg.append("g");
+
+  g.selectAll("path")
+    .data(root.descendants().slice(1))
+    .join("path")
+    .attr("class","arc")
+    .attr("fill",d=>d3.interpolateRainbow(d.depth/6))
+    .attr("d",arc);
+
+});
+</script>
+</body>
+</html>
